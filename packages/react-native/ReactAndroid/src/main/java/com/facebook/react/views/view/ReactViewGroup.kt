@@ -211,6 +211,8 @@ public open class ReactViewGroup public constructor(context: Context?) :
   }
 
   internal open fun recycleView() {
+    portalFrame?.removePortal()
+    portalFrame = null
     recycleCount++
 
     // Remove dangling listeners
@@ -1065,7 +1067,28 @@ public open class ReactViewGroup public constructor(context: Context?) :
     }
   }
 
+  private var portalFrame: com.facebook.react.fabric.SkiaFrame? = null
+
+  internal fun setSkiaPortal(surface: Int, tag: Int, redirected: Boolean) {
+    if (!redirected && portalFrame == null) return
+    portalFrame?.removePortal()
+    portalFrame = if (com.facebook.react.fabric.SkiaRaster.portal(surface, tag, redirected) && redirected)
+        com.facebook.react.fabric.SkiaFrame(this, surface, tag) else null
+    invalidate()
+  }
+
+  override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+      portalFrame?.hover(event) == true || super.dispatchHoverEvent(event)
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+      portalFrame?.touch(event) == true || super.dispatchTouchEvent(event)
+
+  override fun getAccessibilityNodeProvider(): android.view.accessibility.AccessibilityNodeProvider? =
+      portalFrame?.takeIf { it.providesAccessibilityNodes() }?.accessibilityProvider()
+          ?: super.getAccessibilityNodeProvider()
+
   override fun dispatchDraw(canvas: Canvas) {
+    if (portalFrame?.draw(canvas) == true) return
     updatePaddingBoxClip(this, canvas, _overflow != Overflow.VISIBLE || getTag(R.id.filter) != null)
     super.dispatchDraw(canvas)
   }
@@ -1094,7 +1117,9 @@ public open class ReactViewGroup public constructor(context: Context?) :
       }
     }
 
+    val clip = com.facebook.react.fabric.SkiaEmbeddedClip.apply(canvas, child)
     val result = super.drawChild(canvas, child, drawingTime)
+    if (clip != 0) canvas.restoreToCount(clip)
 
     if (mixBlendMode != null) {
       canvas.restore()

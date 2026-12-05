@@ -6,6 +6,7 @@
  */
 
 #import "RCTComponentViewRegistry.h"
+#import "../Surface/RCTSkiaSurfaceView.h"
 
 #import <Foundation/NSMapTable.h>
 #import <React/RCTAssert.h>
@@ -64,6 +65,7 @@ const NSInteger RCTComponentViewRegistryRecyclePoolMaxSize = 1024;
   RCTAssert(
       _registry.find(tag) != _registry.end(), @"RCTComponentViewRegistry: Attempt to enqueue unregistered component.");
 
+  [RCTSkiaScene willRecycleComponentView:componentViewDescriptor.view];
   _registry.erase(tag);
   componentViewDescriptor.view.tag = 0;
   [self _enqueueComponentViewWithComponentHandle:componentHandle componentViewDescriptor:componentViewDescriptor];

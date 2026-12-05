@@ -66,6 +66,7 @@ internal constructor(
       moduleName: String,
       initialProps: Bundle?,
   ) : this(SurfaceHandlerBinding(moduleName), context) {
+    surfaceHandler.usesSkia = initialProps?.getString("fabricRenderer") == "skia"
     val nativeProps = initialProps?.let { Arguments.fromBundle(it) as NativeMap }
     surfaceHandler.setProps(nativeProps)
 

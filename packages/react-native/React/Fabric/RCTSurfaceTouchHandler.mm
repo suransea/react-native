@@ -6,6 +6,7 @@
  */
 
 #import "RCTSurfaceTouchHandler+Internal.h"
+#import <react/renderer/components/text/SkiaSurface.h>
 
 #import <React/RCTIdentifierPool.h>
 #import <React/RCTLog.h>
@@ -152,6 +153,7 @@ struct PointerHasher {
    * We hold the view weakly to prevent a retain cycle.
    */
   __weak UIView *_rootComponentView;
+  UITouch *_sceneTouch;
   RCTIdentifierPool<17> _identifierPool;
 
   RCTSurfacePointerHandler *_pointerHandler;
@@ -315,9 +317,24 @@ RCT_NOT_IMPLEMENTED(-(instancetype)initWithTarget : (id)target action : (SEL)act
 
 #pragma mark - `UIResponder`-ish touch-delivery methods
 
+- (BOOL)sendSceneTouch:(UITouch *)touch phase:(skia::TouchPhase)phase
+{
+  CGPoint page = [touch locationInView:_rootComponentView];
+  CGPoint screen = [touch locationInView:nil];
+  return skia::touch(
+             self.surfaceId, self.surfaceId, phase, {page.x, page.y}, {screen.x, screen.y}, touch.timestamp * 1000) !=
+      skia::TouchResult::Ignored;
+}
+
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
   [super touchesBegan:touches withEvent:event];
+  if (self.surfaceId && !_sceneTouch && touches.count == 1 && _activeTouches.empty() &&
+      [self sendSceneTouch:touches.anyObject phase:skia::TouchPhase::Start]) {
+    _sceneTouch = touches.anyObject;
+    self.state = UIGestureRecognizerStateBegan;
+    return;
+  }
 
   touches = [self _touchesWithoutTouchesBeganInCancelledView:touches];
   [self _registerTouches:touches];
@@ -333,6 +350,16 @@ RCT_NOT_IMPLEMENTED(-(instancetype)initWithTarget : (id)target action : (SEL)act
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
   [super touchesMoved:touches withEvent:event];
+  if (_sceneTouch && [touches containsObject:_sceneTouch]) {
+    [self sendSceneTouch:_sceneTouch phase:skia::TouchPhase::Move];
+    touches = [touches objectsPassingTest:^BOOL(UITouch *touch, BOOL *stop) {
+      return touch != self->_sceneTouch;
+    }];
+    if (!touches.count && _activeTouches.empty()) {
+      self.state = UIGestureRecognizerStateChanged;
+      return;
+    }
+  }
 
   touches = [self _touchesWithoutCancelledTouches:touches forgettingThem:NO];
   [self _updateTouches:touches];
@@ -344,6 +371,17 @@ RCT_NOT_IMPLEMENTED(-(instancetype)initWithTarget : (id)target action : (SEL)act
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
   [super touchesEnded:touches withEvent:event];
+  if (_sceneTouch && [touches containsObject:_sceneTouch]) {
+    [self sendSceneTouch:_sceneTouch phase:skia::TouchPhase::End];
+    touches = [touches objectsPassingTest:^BOOL(UITouch *touch, BOOL *stop) {
+      return touch != self->_sceneTouch;
+    }];
+    _sceneTouch = nil;
+    if (!touches.count && _activeTouches.empty()) {
+      self.state = UIGestureRecognizerStateEnded;
+      return;
+    }
+  }
 
   touches = [self _touchesWithoutCancelledTouches:touches forgettingThem:YES];
   [self _updateTouches:touches];
@@ -360,6 +398,17 @@ RCT_NOT_IMPLEMENTED(-(instancetype)initWithTarget : (id)target action : (SEL)act
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
   [super touchesCancelled:touches withEvent:event];
+  if (_sceneTouch && [touches containsObject:_sceneTouch]) {
+    [self sendSceneTouch:_sceneTouch phase:skia::TouchPhase::Cancel];
+    touches = [touches objectsPassingTest:^BOOL(UITouch *touch, BOOL *stop) {
+      return touch != self->_sceneTouch;
+    }];
+    _sceneTouch = nil;
+    if (!touches.count && _activeTouches.empty()) {
+      self.state = UIGestureRecognizerStateCancelled;
+      return;
+    }
+  }
 
   touches = [self _touchesWithoutCancelledTouches:touches forgettingThem:YES];
   [self _updateTouches:touches];
@@ -376,6 +425,10 @@ RCT_NOT_IMPLEMENTED(-(instancetype)initWithTarget : (id)target action : (SEL)act
 - (void)reset
 {
   [super reset];
+  if (_sceneTouch) {
+    [self sendSceneTouch:_sceneTouch phase:skia::TouchPhase::Cancel];
+    _sceneTouch = nil;
+  }
 
   _cancelledTouches.clear();
 

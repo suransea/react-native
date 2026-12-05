@@ -13,6 +13,8 @@ import com.facebook.react.fabric.mounting.LayoutMetricsConversions
 
 internal open class SurfaceHandlerBinding(moduleName: String) : HybridClassBase() {
 
+  var usesSkia: Boolean = false
+
   val surfaceId: Int
     get() = _getSurfaceId()
 

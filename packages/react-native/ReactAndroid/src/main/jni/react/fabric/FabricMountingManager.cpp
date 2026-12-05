@@ -18,6 +18,8 @@
 #include <react/jni/ReadableNativeArray.h>
 #include <react/jni/ReadableNativeMap.h>
 #include <react/renderer/components/scrollview/ScrollViewProps.h>
+#include <react/renderer/components/scrollview/ScrollViewShadowNode.h>
+#include <react/renderer/components/text/SkiaSurface.h>
 #include <react/renderer/core/DynamicPropsUtilities.h>
 #include <react/renderer/core/conversions.h>
 #include <react/renderer/mounting/MountingTransaction.h>
@@ -59,6 +61,7 @@ void FabricMountingManager::onSurfaceStart(SurfaceId surfaceId) {
 
 void FabricMountingManager::onSurfaceStop(SurfaceId surfaceId) {
   std::lock_guard lock(allocatedViewsMutex_);
+  skia::detach(surfaceId);
   allocatedViewRegistry_.erase(surfaceId);
 }
 
@@ -595,13 +598,22 @@ void FabricMountingManager::executeMount(
   TraceSection section("FabricMountingManager::executeMount");
 
   std::scoped_lock lock(commitMutex_);
+  ShadowViewMutationList nativeMutations;
+  bool usesSkia = skia::mount(transaction, nativeMutations);
+  if (usesSkia) {
+    static const auto invalidate =
+        JFabricUIManager::javaClassStatic()->getMethod<void(jint)>(
+            "invalidateSkiaSurface");
+    invalidate(javaUIManager_, transaction.getSurfaceId());
+  }
   auto finishTransactionStartTime = telemetryTimePointNow();
 
   auto env = jni::Environment::current();
 
   const auto& telemetry = transaction.getTelemetry();
   auto surfaceId = transaction.getSurfaceId();
-  auto& mutations = transaction.getMutations();
+  const auto& mutations =
+      usesSkia ? nativeMutations : transaction.getMutations();
 
   bool maintainMutationOrder =
       ReactNativeFeatureFlags::disableMountItemReorderingAndroid();
@@ -1168,6 +1180,8 @@ void FabricMountingManager::destroyUnmountedShadowNode(
     const ShadowNodeFamily& family) {
   auto tag = family.getTag();
   auto surfaceId = family.getSurfaceId();
+  if (skia::contains(surfaceId))
+    return;
   bool pullModel =
       ReactNativeFeatureFlags::enableMountingCoordinatorPullModelAndroid();
 
@@ -1214,7 +1228,8 @@ void FabricMountingManager::destroyUnmountedShadowNode(
 
 void FabricMountingManager::maybePreallocateShadowNode(
     const ShadowNode& shadowNode) {
-  if (!shadowNode.getTraits().check(ShadowNodeTraits::Trait::FormsView)) {
+  if (skia::contains(shadowNode.getSurfaceId()) ||
+      !shadowNode.getTraits().check(ShadowNodeTraits::Trait::FormsView)) {
     return;
   }
 
@@ -1284,6 +1299,24 @@ void FabricMountingManager::dispatchCommand(
     const ShadowView& shadowView,
     const std::string& commandName,
     const folly::dynamic& args) {
+  if (skia::contains(shadowView.surfaceId) &&
+      shadowView.componentHandle == ScrollViewShadowNode::Handle()) {
+    if (commandName == "scrollTo" && args.size() >= 3) {
+      skia::scrollTo(
+          shadowView.surfaceId,
+          shadowView.tag,
+          {static_cast<Float>(args[0].asDouble()),
+           static_cast<Float>(args[1].asDouble())},
+          false,
+          args[2].asBool());
+      return;
+    }
+    if (commandName == "scrollToEnd" && args.size() >= 1) {
+      skia::scrollTo(
+          shadowView.surfaceId, shadowView.tag, {}, true, args[0].asBool());
+      return;
+    }
+  }
   static auto dispatchCommand =
       JFabricUIManager::javaClassStatic()
           ->getMethod<void(jint, jint, jstring, ReadableArray::javaobject)>(
@@ -1316,6 +1349,8 @@ void FabricMountingManager::setIsJSResponder(
     const ShadowView& shadowView,
     bool isJSResponder,
     bool blockNativeResponder) {
+  if (skia::contains(shadowView.surfaceId) && skia::isSceneNode(shadowView))
+    return;
   static auto setJSResponder =
       JFabricUIManager::javaClassStatic()
           ->getMethod<void(jint, jint, jint, jboolean)>("setJSResponder");

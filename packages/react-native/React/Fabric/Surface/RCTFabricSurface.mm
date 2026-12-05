@@ -6,7 +6,12 @@
  */
 
 #import "RCTFabricSurface.h"
+#import <react/renderer/components/text/SkiaSurface.h>
+#import "RCTSkiaSurfaceView.h"
 
+#import <react/renderer/components/image/ImageShadowNode.h>
+#import <react/renderer/imagemanager/ImageResponseObserver.h>
+#import <react/utils/ManagedObjectWrapper.h>
 #import <mutex>
 
 #import <React/RCTAssert.h>
@@ -39,6 +44,7 @@ using namespace facebook::react;
 
   std::mutex _surfaceMutex;
   BOOL _startPending;
+  BOOL _usesSkia;
 
   // Can be accessed from the main thread only.
   RCTSurfaceView *_Nullable _view;
@@ -55,6 +61,7 @@ using namespace facebook::react;
 {
   if (self = [super init]) {
     _surfacePresenter = surfacePresenter;
+    _usesSkia = [initialProperties[@"fabricRenderer"] isEqual:@"skia"];
 
     _surfaceHandler.emplace(RCTStringFromNSString(moduleName), getNextRootViewTag());
     _surfaceHandler->setProps(convertIdToFollyDynamic(initialProperties));
@@ -112,7 +119,8 @@ using namespace facebook::react;
       // We need to register a root view component here synchronously because right after
       // we start a surface, it can initiate an update that can query the root component.
       [self->_surfacePresenter.mountingManager attachSurfaceToView:self.view
-                                                         surfaceId:self->_surfaceHandler->getSurfaceId()];
+                                                         surfaceId:self->_surfaceHandler->getSurfaceId()
+                                                           useSkia:self->_usesSkia];
       self->_surfaceHandler->start();
       self->_startPending = NO;
 
@@ -159,8 +167,11 @@ using namespace facebook::react;
     _view = [[RCTSurfaceView alloc] initWithSurface:self];
     [self _updateLayoutContext];
 #if !TARGET_OS_TV
-    _touchHandler = [RCTSurfaceTouchHandler new];
-    [_touchHandler attachToView:_view];
+    {
+      _touchHandler = [RCTSurfaceTouchHandler new];
+      _touchHandler.surfaceId = _usesSkia ? _surfaceHandler->getSurfaceId() : 0;
+      [_touchHandler attachToView:_view];
+    }
 #endif
   }
 

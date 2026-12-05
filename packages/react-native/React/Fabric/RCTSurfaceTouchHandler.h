@@ -22,6 +22,7 @@ NS_ASSUME_NONNULL_BEGIN
  * Offset of the attached view relative to the root component in points.
  */
 @property (nonatomic, assign) CGPoint viewOriginOffset;
+@property (nonatomic, assign) int surfaceId;
 
 @end
 

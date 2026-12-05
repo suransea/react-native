@@ -283,6 +283,11 @@ target_link_libraries(reactnative
             yogacore
 )
 
+foreach(lib skparagraph skshaper skunicode_icu skunicode_core skia)
+  target_link_libraries(reactnative PRIVATE "${REACT_COMMON_DIR}/skia-vendor/android/${ANDROID_ABI}/lib${lib}.a")
+endforeach()
+target_link_libraries(reactnative PRIVATE EGL GLESv2 android jnigraphics)
+
 target_compile_reactnative_options(reactnative PRIVATE)
 
 target_include_directories(reactnative

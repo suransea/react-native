@@ -6,6 +6,8 @@
  */
 
 #import "RCTMountingManager.h"
+#import <react/renderer/components/text/SkiaSurface.h>
+#import "../Surface/RCTSkiaSurfaceView.h"
 
 #import <QuartzCore/QuartzCore.h>
 
@@ -141,6 +143,7 @@ static void RCTPerformMountInstructions(
 }
 
 @implementation RCTMountingManager {
+  NSMutableDictionary<NSNumber *, RCTSkiaScene *> *_skiaScenes;
   RCTMountingTransactionObserverCoordinator _observerCoordinator;
   BOOL _transactionInFlight;
   BOOL _followUpTransactionRequired;
@@ -151,6 +154,7 @@ static void RCTPerformMountInstructions(
 {
   if (self = [super init]) {
     _componentViewRegistry = [RCTComponentViewRegistry new];
+    _skiaScenes = [NSMutableDictionary new];
   }
 
   return self;
@@ -163,6 +167,11 @@ static void RCTPerformMountInstructions(
 
 - (void)attachSurfaceToView:(UIView *)view surfaceId:(SurfaceId)surfaceId
 {
+  [self attachSurfaceToView:view surfaceId:surfaceId useSkia:NO];
+}
+
+- (void)attachSurfaceToView:(UIView *)view surfaceId:(SurfaceId)surfaceId useSkia:(BOOL)useSkia
+{
   RCTAssertMainQueue();
 
   RCTAssert(view.subviews.count == 0, @"The view must not have any subviews.");
@@ -170,6 +179,10 @@ static void RCTPerformMountInstructions(
   RCTComponentViewDescriptor rootViewDescriptor =
       [_componentViewRegistry dequeueComponentViewWithComponentHandle:RootShadowNode::Handle() tag:surfaceId];
   [view addSubview:rootViewDescriptor.view];
+  if (useSkia)
+    _skiaScenes[@(surfaceId)] = [[RCTSkiaScene alloc] initWithRoot:rootViewDescriptor.view
+                                                          registry:_componentViewRegistry
+                                                         surfaceId:surfaceId];
 }
 
 - (void)detachSurfaceFromView:(UIView *)view surfaceId:(SurfaceId)surfaceId
@@ -177,6 +190,8 @@ static void RCTPerformMountInstructions(
   RCTAssertMainQueue();
   RCTComponentViewDescriptor rootViewDescriptor = [_componentViewRegistry componentViewDescriptorWithTag:surfaceId];
 
+  [_skiaScenes[@(surfaceId)] stop];
+  [_skiaScenes removeObjectForKey:@(surfaceId)];
   [rootViewDescriptor.view removeFromSuperview];
 
   [_componentViewRegistry enqueueComponentViewWithComponentHandle:RootShadowNode::Handle()
@@ -262,8 +277,15 @@ static void RCTPerformMountInstructions(
         _observerCoordinator.notifyObserversMountingTransactionWillMount(transaction, surfaceTelemetry);
       },
       [&](const MountingTransaction &transaction, const SurfaceTelemetry &surfaceTelemetry) {
+        ShadowViewMutationList nativeMutations;
+        bool usesSkia = skia::mount(transaction, nativeMutations);
         RCTPerformMountInstructions(
-            transaction.getMutations(), _componentViewRegistry, _observerCoordinator, surfaceId);
+            usesSkia ? nativeMutations : transaction.getMutations(),
+            _componentViewRegistry,
+            _observerCoordinator,
+            surfaceId);
+        if (usesSkia)
+          [_skiaScenes[@(surfaceId)] invalidate];
       },
       [&](const MountingTransaction &transaction, const SurfaceTelemetry &surfaceTelemetry) {
         _observerCoordinator.notifyObserversMountingTransactionDidMount(transaction, surfaceTelemetry);
@@ -292,6 +314,15 @@ static void RCTPerformMountInstructions(
 
   UIView<RCTComponentViewProtocol> *componentView = [_componentViewRegistry findComponentViewWithTag:reactTag];
   if (!componentView) {
+    for (NSNumber *surface in _skiaScenes) {
+      auto previous = skia::virtualProps(surface.intValue, reactTag);
+      if (!previous)
+        continue;
+      auto updated = componentDescriptor.cloneProps(
+          PropsParserContext{surface.intValue, *_contextContainer}, previous, RawProps(std::move(props)));
+      skia::setVirtualProps(surface.intValue, reactTag, std::move(updated));
+      return;
+    }
     RCTLogWarn(@"Attempted to update view with tag %ld, but it no longer exists", (long)reactTag);
     return;
   }
@@ -336,6 +367,19 @@ static void RCTPerformMountInstructions(
 {
   RCTAssertMainQueue();
   UIView<RCTComponentViewProtocol> *componentView = [_componentViewRegistry findComponentViewWithTag:reactTag];
+  if (!componentView) {
+    BOOL end = [commandName isEqualToString:@"scrollToEnd"] && args.count == 1;
+    BOOL position = [commandName isEqualToString:@"scrollTo"] && args.count == 3;
+    if (end || position) {
+      facebook::react::Point offset = end
+          ? facebook::react::Point{}
+          : facebook::react::Point{(Float)[args[0] doubleValue], (Float)[args[1] doubleValue]};
+      for (NSNumber *surface in _skiaScenes) {
+        if (skia::scrollTo(surface.intValue, reactTag, offset, end, [args.lastObject boolValue]))
+          return;
+      }
+    }
+  }
   [componentView handleCommand:commandName args:args];
 }
 

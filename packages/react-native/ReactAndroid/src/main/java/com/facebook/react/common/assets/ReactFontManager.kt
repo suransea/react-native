@@ -90,6 +90,7 @@ public class ReactFontManager {
    */
   public fun addCustomFont(context: Context, fontFamily: String, fontId: Int) {
     addCustomFont(fontFamily, ResourcesCompat.getFont(context, fontId))
+    com.facebook.react.fabric.SkiaFonts.register(fontFamily, context.resources, fontId)
   }
 
   /**
@@ -98,6 +99,7 @@ public class ReactFontManager {
    */
   public fun addCustomFont(fontFamily: String, font: Typeface?) {
     if (font != null) {
+      com.facebook.react.fabric.SkiaFonts.removeResource(fontFamily)
       customTypefaceCache[fontFamily] = font
     }
   }

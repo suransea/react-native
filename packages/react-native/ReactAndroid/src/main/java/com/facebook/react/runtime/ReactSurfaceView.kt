@@ -10,6 +10,7 @@
 package com.facebook.react.runtime
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Point
 import android.graphics.Rect
 import android.view.KeyEvent
@@ -40,6 +41,27 @@ import kotlin.math.max
 @OptIn(FrameworkAPI::class, UnstableReactNativeAPI::class)
 public class ReactSurfaceView(context: Context?, internal val surface: ReactSurfaceImpl) :
     ReactRootView(context) {
+  private var skiaFrame: com.facebook.react.fabric.SkiaFrame? = null
+
+  public fun attachSkiaFrame(id: Int) {
+    skiaFrame?.removePortal()
+    skiaFrame = com.facebook.react.fabric.SkiaFrame(this, id, id)
+  }
+
+  override fun dispatchDraw(canvas: Canvas) {
+    if (skiaFrame?.drawSurface(canvas) != true) super.dispatchDraw(canvas)
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+      skiaFrame?.touch(event) == true || super.dispatchTouchEvent(event)
+
+  override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+      skiaFrame?.hover(event) == true || super.dispatchHoverEvent(event)
+
+  override fun getAccessibilityNodeProvider(): android.view.accessibility.AccessibilityNodeProvider? =
+      skiaFrame?.takeIf { it.providesAccessibilityNodes() }?.accessibilityProvider()
+          ?: super.getAccessibilityNodeProvider()
+
   private val jsTouchDispatcher: JSTouchDispatcher = JSTouchDispatcher(this)
   private var jsPointerDispatcher: JSPointerDispatcher? = null
   private var jsKeyDispatcher: JSKeyDispatcher? = null

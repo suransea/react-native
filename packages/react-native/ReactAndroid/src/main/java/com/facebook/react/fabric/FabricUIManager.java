@@ -413,7 +413,35 @@ public class FabricUIManager
             mReactApplicationContext, context, surfaceHandler.getModuleName(), rootTag);
     mMountingManager.startSurface(rootTag, reactContext, rootView);
     Assertions.assertNotNull(mBinding, "Binding in FabricUIManager is null");
+    if (surfaceHandler.getUsesSkia()) {
+      new SkiaRaster(context, () -> UiThreadUtil.runOnUiThread(() -> {
+        SurfaceMountingManager surface = mMountingManager.getSurfaceManager(rootTag);
+        if (surface != null && !surface.isStopped() && surface.getViewExists(rootTag)) {
+          surface.getView(rootTag).postInvalidateOnAnimation();
+        }
+      })).attach(rootTag);
+      if (rootView instanceof com.facebook.react.runtime.ReactSurfaceView) {
+        ((com.facebook.react.runtime.ReactSurfaceView) rootView).attachSkiaFrame(rootTag);
+      }
+    }
     mBinding.startSurfaceWithSurfaceHandler(rootTag, surfaceHandler, rootView != null);
+  }
+
+  private void invalidateSkiaSurface(int surfaceId) {
+    UiThreadUtil.runOnUiThread(() -> {
+      SurfaceMountingManager surface = mMountingManager.getSurfaceManager(surfaceId);
+      if (surface != null && !surface.isStopped() && surface.getViewExists(surfaceId)) {
+        View root = surface.getView(surfaceId);
+        root.postInvalidateOnAnimation();
+        if (!ReactNativeFeatureFlags.enableMountingCoordinatorPullModelAndroid()) {
+          root.post(() -> {
+            final FabricUIManagerBinding binding = mBinding;
+            if (binding != null && !mDestroyed && !surface.isStopped())
+              binding.reportMount(surfaceId);
+          });
+        }
+      }
+    });
   }
 
   public void attachRootView(final SurfaceHandlerBinding surfaceHandler, final View rootView) {
@@ -425,6 +453,11 @@ public class FabricUIManager
             surfaceHandler.getSurfaceId());
     mMountingManager.attachRootView(surfaceHandler.getSurfaceId(), rootView, reactContext);
 
+    if (surfaceHandler.getUsesSkia()
+        && rootView instanceof com.facebook.react.runtime.ReactSurfaceView) {
+      ((com.facebook.react.runtime.ReactSurfaceView) rootView)
+          .attachSkiaFrame(surfaceHandler.getSurfaceId());
+    }
     surfaceHandler.setMountable(true);
   }
 

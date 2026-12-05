@@ -49,3 +49,9 @@ target_link_libraries(rrc_text
 )
 target_compile_reactnative_options(rrc_text PRIVATE)
 target_compile_options(rrc_text PRIVATE -Wpedantic)
+
+if(ANDROID)
+  target_link_libraries(rrc_text rrc_scrollview rrc_image)
+  set(skia_vendor "${REACT_COMMON_DIR}/skia-vendor")
+  target_include_directories(rrc_text SYSTEM PRIVATE "${skia_vendor}/headers")
+endif()

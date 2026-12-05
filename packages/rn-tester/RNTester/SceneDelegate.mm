@@ -41,6 +41,8 @@ static NSString *const kBundlePath = @"js/RNTesterApp.ios";
     NSString *example = [NSString stringWithFormat:@"rntester://example/%@Example", routeUri];
     initProps[@"exampleFromAppetizeParams"] = example;
   }
+  NSString *renderer = [[NSUserDefaults standardUserDefaults] stringForKey:@"fabricRenderer"];
+  initProps[@"fabricRenderer"] = [renderer isEqual:@"both"] ? @"native" : renderer;
   return [initProps copy];
 }
 
@@ -61,7 +63,9 @@ static NSString *const kBundlePath = @"js/RNTesterApp.ios";
   auto *windowScene = (UIWindowScene *)scene;
   self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
 
-  [self.reactNativeFactory startReactNativeWithModuleName:@"RNTesterApp"
+  NSString *module =
+      [[NSUserDefaults standardUserDefaults] stringForKey:@"fabricRenderer"] ? @"SkiaSurfaceExample" : @"RNTesterApp";
+  [self.reactNativeFactory startReactNativeWithModuleName:module
                                                  inWindow:self.window
                                         initialProperties:[self prepareInitialProps]
                                         connectionOptions:connectionOptions];
@@ -72,6 +76,20 @@ static NSString *const kBundlePath = @"js/RNTesterApp.ios";
                                                                                  keyboardShortcutsEnabled:true];
   [self.reactNativeFactory setDevMenuConfiguration:devMenuConfiguration];
 #endif
+}
+
+- (void)setRootView:(UIView *)rootView toRootViewController:(UIViewController *)controller
+{
+  if (![[[NSUserDefaults standardUserDefaults] stringForKey:@"fabricRenderer"] isEqual:@"both"]) {
+    [super setRootView:rootView toRootViewController:controller];
+    return;
+  }
+  UIView *secondary = [self.reactNativeFactory.rootViewFactory viewWithModuleName:@"SkiaSurfaceExample"
+                                                                initialProperties:@{@"fabricRenderer" : @"skia"}];
+  UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[ rootView, secondary ]];
+  stack.axis = UILayoutConstraintAxisVertical;
+  stack.distribution = UIStackViewDistributionFillEqually;
+  [super setRootView:stack toRootViewController:controller];
 }
 
 - (RCTReleaseLevel)releaseLevel

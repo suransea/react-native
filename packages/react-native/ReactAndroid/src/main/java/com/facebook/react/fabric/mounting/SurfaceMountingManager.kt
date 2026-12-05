@@ -371,6 +371,10 @@ internal constructor(
 
     try {
       getViewGroupManager(parentViewState).addView(parentView, view, index)
+      if (view is com.facebook.react.views.view.ReactViewGroup) {
+        view.setSkiaPortal(surfaceId, tag, parentViewState.viewManager?.name == "RNCViewPager" ||
+            (view.parent != null && view.parent !== parentView))
+      }
     } catch (e: IllegalStateException) {
       // Wrap error with more context for debugging
       throw IllegalStateException(
@@ -635,6 +639,7 @@ internal constructor(
   }
 
   public fun updatePropsSynchronously(reactTag: Int, props: ReadableMap) {
+    if (!getViewExists(reactTag) && com.facebook.react.fabric.SkiaFrame.updateAnimated(reactTag, props)) return
     updateProps(reactTag, props, true)
   }
 

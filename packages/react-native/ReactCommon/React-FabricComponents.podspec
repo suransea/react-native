@@ -19,6 +19,7 @@ end
 react_native_path = ".."
 
 header_search_path = [
+  '"$(PODS_TARGET_SRCROOT)/skia-vendor/headers"',
   "\"$(PODS_TARGET_SRCROOT)/ReactCommon\"",
   "\"$(PODS_ROOT)/Headers/Private/Yoga\"",
   "\"$(PODS_TARGET_SRCROOT)\"",
@@ -54,6 +55,8 @@ Pod::Spec.new do |s|
   s.homepage               = "https://reactnative.dev/"
   s.license                = package["license"]
   s.author                 = "Meta Platforms, Inc. and its affiliates"
+  s.ios.vendored_frameworks = %w[skia skparagraph skshaper skunicode_core skunicode_libgrapheme].map { |lib| "skia-vendor/ios/lib#{lib}.xcframework" }
+  s.ios.frameworks = %w[CoreText CoreGraphics CoreFoundation Metal MetalKit ImageIO CoreVideo]
   s.platforms              = min_supported_versions
   s.source                 = source
   s.source_files           = podspec_sources("dummyFile.cpp", "")
@@ -80,6 +83,8 @@ Pod::Spec.new do |s|
   s.dependency "Yoga"
 
   add_dependency(s, "React-RCTFBReactNativeSpec")
+  add_dependency(s, "React-FabricImage")
+  add_dependency(s, "React-ImageManager")
   add_dependency(s, "React-rendererdebug")
   add_dependency(s, "React-graphics", :additional_framework_paths => ["react/renderer/graphics/platform/ios"])
   add_dependency(s, "React-ImageManager", :additional_framework_paths => ["react/renderer/imagemanager/platform/ios"])

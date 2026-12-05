@@ -36,6 +36,7 @@ NS_ASSUME_NONNULL_BEGIN
  * Must be called on the main thead.
  */
 - (void)attachSurfaceToView:(UIView *)view surfaceId:(facebook::react::SurfaceId)surfaceId;
+- (void)attachSurfaceToView:(UIView *)view surfaceId:(facebook::react::SurfaceId)surfaceId useSkia:(BOOL)useSkia;
 
 /**
  * Stops designating the view as a rendering viewport of a React Native surface.
