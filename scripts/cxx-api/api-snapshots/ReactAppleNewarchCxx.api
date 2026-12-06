@@ -4537,6 +4537,7 @@ enum facebook::react::ShadowNodeTraits::Trait : int32_t {
   FormsStackingContext,
   FormsView,
   Hidden,
+  HostsChildrenSeparately,
   KeyboardFocusable,
   LeafYogaNode,
   MeasurableYogaNode,

@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+@file:OptIn(FrameworkAPI::class)
+
 package com.facebook.react.fabric.mounting
 
 import android.view.View
@@ -19,6 +21,7 @@ import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.RetryableMountingLayerException
 import com.facebook.react.bridge.UiThreadUtil.assertOnUiThread
 import com.facebook.react.bridge.WritableMap
+import com.facebook.react.common.annotations.FrameworkAPI
 import com.facebook.react.fabric.events.EventEmitterWrapper
 import com.facebook.react.fabric.mounting.mountitems.MountItem
 import com.facebook.react.touch.JSResponderHandler
@@ -268,11 +271,29 @@ internal class MountingManager(
     getSurfaceManagerForView(reactTag)?.storeSynchronousMountPropsOverride(reactTag, props)
   }
 
+  // Animated sends only a tag. Limit virtual lookup to live surfaces owned by this manager.
+  private fun virtualAnimationSurface(reactTag: Int): SurfaceMountingManager? =
+      surfaceIdToManager.values.singleOrNull {
+        it.usesSkia &&
+            !it.isStopped &&
+            com.facebook.react.fabric.SkiaRaster.hasVirtualNode(it.surfaceId, reactTag)
+      }
+
+  fun hasSynchronousPropsTarget(reactTag: Int): Boolean =
+      getViewExists(reactTag) || virtualAnimationSurface(reactTag) != null
+
+  private fun updateVirtualAnimatedProps(reactTag: Int, props: ReadableMap): Boolean {
+    val owner = virtualAnimationSurface(reactTag) ?: return false
+    com.facebook.react.fabric.SkiaFrame.updateAnimated(owner.surfaceId, reactTag, props)
+    return true
+  }
+
   /** Returns false when no surface owns [reactTag] yet, so the caller can queue the update. */
   @UiThread
   fun updateAnimatedPropsSynchronously(reactTag: Int, props: ReadableMap): Boolean {
     assertOnUiThread()
-    val surfaceMountingManager = getSurfaceManagerForView(reactTag) ?: return false
+    val surfaceMountingManager =
+        getSurfaceManagerForView(reactTag) ?: return updateVirtualAnimatedProps(reactTag, props)
     surfaceMountingManager.storeSynchronousMountPropsOverride(reactTag, props)
     surfaceMountingManager.updatePropsSynchronously(reactTag, props)
     return true
@@ -285,7 +306,9 @@ internal class MountingManager(
       return
     }
 
-    getSurfaceManagerForView(reactTag)?.updatePropsSynchronously(reactTag, props)
+    val owner = getSurfaceManagerForView(reactTag)
+    if (owner != null) owner.updatePropsSynchronously(reactTag, props)
+    else updateVirtualAnimatedProps(reactTag, props)
   }
 
   /**

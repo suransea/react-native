@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+@file:OptIn(FrameworkAPI::class)
+
 package com.facebook.react.fabric.mounting
 
 import android.annotation.SuppressLint
@@ -31,6 +33,7 @@ import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.bridge.WritableNativeArray
 import com.facebook.react.bridge.WritableNativeMap
+import com.facebook.react.common.annotations.FrameworkAPI
 import com.facebook.react.common.annotations.UnstableReactNativeAPI
 import com.facebook.react.common.build.ReactBuildConfig
 import com.facebook.react.common.mapbuffer.MapBuffer
@@ -38,6 +41,7 @@ import com.facebook.react.fabric.events.EventEmitterWrapper
 import com.facebook.react.fabric.mounting.MountingManager.MountItemExecutor
 import com.facebook.react.fabric.mounting.mountitems.MountItem
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
+import com.facebook.react.runtime.ReactSurfaceView
 import com.facebook.react.touch.JSResponderHandler
 import com.facebook.react.uimanager.IViewGroupManager
 import com.facebook.react.uimanager.IllegalViewOperationException
@@ -82,6 +86,15 @@ internal constructor(
   @Volatile
   public var isRootViewAttached: Boolean = false
     private set
+
+  @get:JvmName("getUsesSkia")
+  @set:JvmName("setUsesSkia")
+  @Volatile
+  internal var usesSkia: Boolean = false
+  @get:JvmName("getSkiaGpuRaster")
+  @set:JvmName("setSkiaGpuRaster")
+  @Volatile
+  internal var skiaGpuRaster: com.facebook.react.fabric.SkiaGpuRaster? = null
 
   public var context: ThemedReactContext? = reactContext
     private set
@@ -253,6 +266,10 @@ internal constructor(
     }
 
     val runnable = Runnable {
+      if (android.os.Build.VERSION.SDK_INT >= 29) {
+        skiaGpuRaster?.close()
+        skiaGpuRaster = null
+      }
       if (ReactNativeFeatureFlags.enableViewRecycling()) {
         viewManagerRegistry?.onSurfaceStopped(surfaceId)
       }
@@ -272,6 +289,9 @@ internal constructor(
         tagToViewState.clear()
       }
       for (viewState in viewStatesToDelete) {
+        if (viewState.isRoot) {
+          (viewState.view as? ReactSurfaceView)?.detachSkiaFrame(this)
+        }
         // We must call `onDropViewInstance` on all remaining Views
         onViewStateDeleted(viewState)
       }
@@ -371,6 +391,14 @@ internal constructor(
 
     try {
       getViewGroupManager(parentViewState).addView(parentView, view, index)
+      if (usesSkia && view is com.facebook.react.views.view.ReactViewGroup) {
+        view.setSkiaPortal(
+            this,
+            surfaceId,
+            tag,
+            view.parent != null && view.parent !== parentView,
+        )
+      }
     } catch (e: IllegalStateException) {
       // Wrap error with more context for debugging
       throw IllegalStateException(
@@ -767,6 +795,16 @@ internal constructor(
       return
     }
 
+    if (usesSkia && com.facebook.react.fabric.SkiaRaster.hasVirtualNode(surfaceId, reactTag)) {
+      com.facebook.react.fabric.SkiaFrame.sendAccessibilityEvent(
+          getViewForSkia(surfaceId),
+          surfaceId,
+          reactTag,
+          eventType,
+      )
+      return
+    }
+
     val viewState = getNullableViewState(reactTag)
     val view = viewState?.view
     if (view == null) {
@@ -1133,6 +1171,10 @@ internal constructor(
     val viewState = getNullableViewState(reactTag)
     return viewState?.eventEmitter
   }
+
+  @UiThread
+  @JvmName("getViewForSkia")
+  internal fun getViewForSkia(tag: Int): View? = getNullableViewState(tag)?.view
 
   @UiThread
   public fun getView(reactTag: Int): View {

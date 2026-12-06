@@ -646,6 +646,7 @@ android {
       cmake {
         arguments(
             "-DREACT_COMMON_DIR=${reactNativeRootDir}/ReactCommon",
+            "-DREACT_NATIVE_ENABLE_SKIA=${providers.gradleProperty("reactNativeSkiaEnabled").getOrElse("false")}",
             "-DREACT_ANDROID_DIR=$projectDir",
             "-DREACT_BUILD_DIR=$buildDir",
             "-DANDROID_STL=c++_shared",

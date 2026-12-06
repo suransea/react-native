@@ -557,6 +557,9 @@ let reactFabricText = RNTarget(
   name: .reactFabricText,
   path: "ReactCommon/react/renderer/components/text",
   excludedPaths: [
+    "CMakeLists.txt",
+    "SkiaSurface.cpp",
+    "SkiaAndroidFonts.h",
     "platform/android",
     "tests",
   ],

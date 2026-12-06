@@ -15,6 +15,11 @@ react_native_android_selector(platform_SRC
 )
 file(GLOB rrc_text_SRC CONFIGURE_DEPENDS *.cpp ${platform_SRC})
 
+if(ANDROID AND NOT REACT_NATIVE_ENABLE_SKIA)
+  list(REMOVE_ITEM rrc_text_SRC "${CMAKE_CURRENT_SOURCE_DIR}/SkiaSurface.cpp")
+  list(APPEND rrc_text_SRC "${CMAKE_CURRENT_SOURCE_DIR}/platform/native/SkiaSurfaceFallback.cpp")
+endif()
+
 add_library(rrc_text OBJECT ${rrc_text_SRC})
 
 react_native_android_selector(platform_DIR
@@ -49,3 +54,9 @@ target_link_libraries(rrc_text
 )
 target_compile_reactnative_options(rrc_text PRIVATE)
 target_compile_options(rrc_text PRIVATE -Wpedantic)
+
+if(ANDROID AND REACT_NATIVE_ENABLE_SKIA)
+  target_link_libraries(rrc_text rrc_scrollview rrc_image)
+  set(skia_vendor "${REACT_COMMON_DIR}/skia-vendor")
+  target_include_directories(rrc_text SYSTEM PRIVATE "${skia_vendor}/headers")
+endif()

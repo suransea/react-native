@@ -6,6 +6,7 @@
  */
 
 #include "ParagraphShadowNode.h"
+#include "SkiaSurface.h"
 
 #include <cmath>
 
@@ -332,6 +333,19 @@ Size ParagraphShadowNode::measureContent(
   // content, so drop them first if that content no longer applies.
   dropContentBuiltForAnotherContext(layoutContext);
 
+#if defined(__ANDROID__) || \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+  if (skia::contains(getSurfaceId())) {
+    auto content =
+        getContentWithMeasuredAttachments(layoutContext, layoutConstraints);
+    if (auto result = skia::measure(
+            getSurfaceId(),
+            content.attributedString,
+            content.paragraphAttributes,
+            layoutConstraints))
+      return result->size;
+  }
+#endif
   if constexpr (TextLayoutManagerExtended::supportsPreparedTextLayout()) {
     // Layouts carried over from a previous revision may have been prepared
     // at another pixel density, which they can't be reused for.
@@ -398,6 +412,13 @@ Float ParagraphShadowNode::baseline(
   auto content =
       getContentWithMeasuredAttachments(layoutContext, layoutConstraints);
 
+#if defined(__ANDROID__) || \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+  if (skia::contains(getSurfaceId())) {
+    return skia::baseline(
+        content.attributedString, content.paragraphAttributes, size.width);
+  }
+#endif
   AttributedStringBox attributedStringBox{std::move(content.attributedString)};
 
   if constexpr (TextLayoutManagerExtended::supportsLineMeasurement()) {
@@ -422,6 +443,12 @@ void ParagraphShadowNode::layout(LayoutContext layoutContext) {
       ? rawContentSize()
       : layoutMetrics.getContentFrame().size;
 
+#if defined(__ANDROID__) || \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+  if (skia::contains(getSurfaceId())) {
+    size = layoutMetrics.getContentFrame().size;
+  }
+#endif
   LayoutConstraints layoutConstraints{
       .minimumSize = size,
       .maximumSize = size,
@@ -429,6 +456,18 @@ void ParagraphShadowNode::layout(LayoutContext layoutContext) {
   auto content =
       getContentWithMeasuredAttachments(layoutContext, layoutConstraints);
 
+  LinesMeasurements sceneLines;
+#if defined(__ANDROID__) || \
+    defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+  auto sceneMeasurement = skia::measure(
+      getSurfaceId(),
+      content.attributedString,
+      content.paragraphAttributes,
+      layoutConstraints,
+      getConcreteProps().onTextLayout ? &sceneLines : nullptr);
+#else
+  std::optional<TextMeasurement> sceneMeasurement;
+#endif
   auto measuredLayout = findUsableLayout(layoutContext.pointScaleFactor);
 
   if constexpr (
@@ -439,7 +478,8 @@ void ParagraphShadowNode::layout(LayoutContext layoutContext) {
           decltype(content.paragraphAttributes),
           decltype(textLayoutManager_),
           decltype(*measuredLayout)>) {
-    if (ReactNativeFeatureFlags::enablePreparedTextLayout()) {
+    if (!sceneMeasurement &&
+        ReactNativeFeatureFlags::enablePreparedTextLayout()) {
       // We may not have a reusable layout, like if Yoga knew exact dimensions
       // for the paragraph. Measure now, if this is the case.
       // T223634461: This would ideally happen lazily, in case the view may be
@@ -477,7 +517,11 @@ void ParagraphShadowNode::layout(LayoutContext layoutContext) {
   AttributedStringBox attributedStringBox{std::move(content.attributedString)};
 
   if (getConcreteProps().onTextLayout) {
-    if constexpr (TextLayoutManagerExtended::supportsLineMeasurement()) {
+    if (sceneMeasurement) {
+      linesMeasurements_ =
+          std::make_shared<const LinesMeasurements>(std::move(sceneLines));
+      getConcreteEventEmitter().onTextLayout(*linesMeasurements_);
+    } else if constexpr (TextLayoutManagerExtended::supportsLineMeasurement()) {
       linesMeasurements_ = std::make_shared<const LinesMeasurements>(
           TextLayoutManagerExtended(*textLayoutManager_)
               .measureLines(
@@ -494,13 +538,13 @@ void ParagraphShadowNode::layout(LayoutContext layoutContext) {
   }
 
   // Only measure if attachments are not empty.
-  auto measurement = (measuredLayout != nullptr)
-      ? measuredLayout->measurement
-      : textLayoutManager_->measure(
-            attributedStringBox,
-            content.paragraphAttributes,
-            textLayoutContext,
-            layoutConstraints);
+  auto measurement = sceneMeasurement ? *sceneMeasurement
+      : (measuredLayout != nullptr)   ? measuredLayout->measurement
+                                      : textLayoutManager_->measure(
+                                          attributedStringBox,
+                                          content.paragraphAttributes,
+                                          textLayoutContext,
+                                          layoutConstraints);
 
   //  Iterating on attachments, we clone shadow nodes and moving
   //  `paragraphShadowNode` that represents clones of `this` object.

@@ -1773,6 +1773,12 @@ interface RCTShadowView : public NSObject <RCTComponent> {
   public virtual void setLocalData:(NSObject* localData);
 }
 
+interface RCTSkiaScene : public NSObject {
+  public @property (weak, readonly) UIView* gestureHost;
+  public virtual BOOL resolveGestureTag:atPoint:transform:bounds:(NSNumber* tag, CGPoint point, CGAffineTransform* transform, CGRect* bounds);
+  public virtual static instancetype sceneForGestureTag:(NSNumber* tag);
+}
+
 interface RCTSource : public NSObject {
   public @property (assign, readonly) NSInteger filesChangedCount;
   public @property (assign, readonly) NSUInteger length;
@@ -5900,6 +5906,7 @@ enum facebook::react::ShadowNodeTraits::Trait : int32_t {
   FormsStackingContext,
   FormsView,
   Hidden,
+  HostsChildrenSeparately,
   KeyboardFocusable,
   LeafYogaNode,
   MeasurableYogaNode,

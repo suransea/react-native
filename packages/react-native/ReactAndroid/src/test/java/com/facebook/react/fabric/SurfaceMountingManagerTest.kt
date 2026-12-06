@@ -5,27 +5,45 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+@file:OptIn(FrameworkAPI::class)
 @file:Suppress("DEPRECATION")
 
 package com.facebook.react.fabric
 
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Looper
+import android.view.View
+import android.widget.FrameLayout
 import com.facebook.react.ReactRootView
 import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.bridge.ReactTestHelper
+import com.facebook.react.common.annotations.FrameworkAPI
 import com.facebook.react.fabric.mounting.MountingManager
 import com.facebook.react.fabric.mounting.MountingManager.MountItemExecutor
 import com.facebook.react.fabric.mounting.SurfaceMountingManager
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlagsForTests
+import com.facebook.react.runtime.ReactSurfaceImpl
+import com.facebook.react.runtime.ReactSurfaceView
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.ViewManager
 import com.facebook.react.uimanager.ViewManagerRegistry
+import com.facebook.react.views.view.ReactViewGroup
 import com.facebook.react.views.view.ReactViewManager
 import com.facebook.testutils.shadows.ShadowSoLoader
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.kotlin.clearInvocations
+import org.mockito.kotlin.doNothing
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.spy
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -66,6 +84,124 @@ class SurfaceMountingManagerTest {
     val rootView = ReactRootView(themedReactContext)
     mountingManager.startSurface(surfaceId, themedReactContext, rootView)
     return mountingManager.getSurfaceManagerEnforced(surfaceId, "test")
+  }
+
+  @Test
+  fun rasterCacheCoversSuccessiveViewportsWithoutAllocatingTheWholeParagraph() {
+    val cached = Rect()
+    var generatedPixels = 0L
+    var misses = 0
+    for (y in 0..256) {
+      val visible = Rect(0, y, 343, y + 160)
+      if (!cached.contains(visible)) {
+        cached.set(visible)
+        SkiaFrame.expandRasterBounds(cached, 343, 4096)
+        generatedPixels += cached.width().toLong() * cached.height()
+        misses++
+      }
+      assertThat(cached.contains(visible)).isTrue()
+    }
+    assertThat(misses).isEqualTo(2)
+    assertThat(generatedPixels).isLessThan(257L * 343 * 160 / 10)
+
+    val first = Rect(0, 0, 343, 160)
+    val returning = Rect(0, 100, 343, 260)
+    SkiaFrame.expandRasterBounds(first, 343, 4096)
+    SkiaFrame.expandRasterBounds(returning, 343, 4096)
+    assertThat(returning).isEqualTo(first)
+
+    val edge = Rect(340, 4090, 343, 4095)
+    SkiaFrame.expandRasterBounds(edge, 343, 4095)
+    assertThat(edge).isEqualTo(Rect(256, 3968, 343, 4095))
+  }
+
+  @Test
+  fun stoppingSurfaceReleasesSkiaFrameFromRetainedRoot() {
+    val root = ReactSurfaceView(themedReactContext, mock<ReactSurfaceImpl>())
+    val platformProvider = root.accessibilityNodeProvider
+    val surface = mountingManager.startSurface(surfaceId, themedReactContext, root)
+    root.attachSkiaFrame(surfaceId, surface)
+    shadowOf(Looper.getMainLooper()).idle()
+    assertThat(root.accessibilityNodeProvider).isNotNull().isNotSameAs(platformProvider)
+
+    mountingManager.stopSurface(surfaceId)
+    shadowOf(Looper.getMainLooper()).idle()
+    assertThat(root.accessibilityNodeProvider).isSameAs(platformProvider)
+  }
+
+  @Test
+  fun embeddedChildUsesItsMountingParentAfterReparenting() {
+    val root = FrameLayout(themedReactContext)
+    val nested = ReactViewGroup(themedReactContext)
+    val rootDrawer = mock<SkiaFrame.ChildDrawer>()
+    val frame = SkiaFrame(root, surfaceId, surfaceId, startSurface(), rootDrawer)
+    val canvas = mock<Canvas>()
+    whenever(canvas.isHardwareAccelerated).thenReturn(true)
+    val child = View(themedReactContext)
+    root.addView(nested)
+    nested.addView(child)
+    child.layout(18, 25, 58, 65)
+
+    frame.drawEmbeddedChild(canvas, child)
+
+    verify(canvas).translate(-18f, -25f)
+    verifyNoInteractions(rootDrawer)
+
+    nested.removeView(child)
+    root.addView(child)
+    frame.drawEmbeddedChild(canvas, child)
+    verify(rootDrawer).drawSkiaChild(canvas, child, root.drawingTime)
+  }
+
+  @Test
+  fun directlyDrawnEmbeddedChildCanInvalidateItsHost() {
+    val root = spy(FrameLayout(themedReactContext))
+    val child = spy(View(themedReactContext))
+    val canvas = mock<Canvas>()
+    val rootDrawer = mock<SkiaFrame.ChildDrawer>()
+    val frame = SkiaFrame(root, surfaceId, surfaceId, startSurface(), rootDrawer)
+    root.addView(child)
+    doNothing().whenever(child).draw(canvas)
+    clearInvocations(root)
+
+    frame.drawEmbeddedChild(canvas, child)
+    frame.invalidateDirectDrawing()
+
+    verify(child).draw(canvas)
+    verify(root).invalidate()
+    verifyNoInteractions(rootDrawer)
+  }
+
+  @Test
+  fun embeddedViewLookupFollowsReparentingAndTagReuse() {
+    val surface = startSurface()
+    val first = FrameLayout(themedReactContext)
+    val second = FrameLayout(themedReactContext)
+    val firstFrame = SkiaFrame(first, surfaceId, 11, surface)
+    val secondFrame = SkiaFrame(second, surfaceId, 12, surface)
+    val outer = FrameLayout(themedReactContext)
+    outer.addView(first)
+    outer.addView(second)
+    val rootFrame = SkiaFrame(outer, surfaceId, surfaceId, surface)
+    val tag = 42
+    surface.createView("RCTView", tag, JavaOnlyMap.of(), null, null, true)
+    val child = surface.getView(tag)
+    assertThat(firstFrame.findEmbeddedView(tag)).isNull()
+    first.addView(child)
+    assertThat(rootFrame.findEmbeddedView(tag)).isNull()
+    assertThat(firstFrame.findEmbeddedView(tag)).isSameAs(child)
+    first.removeView(child)
+    second.addView(child)
+    assertThat(firstFrame.findEmbeddedView(tag)).isNull()
+    assertThat(secondFrame.findEmbeddedView(tag)).isSameAs(child)
+    second.removeView(child)
+    surface.deleteView(tag)
+    assertThat(secondFrame.findEmbeddedView(tag)).isNull()
+    surface.createView("RCTView", tag, JavaOnlyMap.of(), null, null, true)
+    val replacement = surface.getView(tag)
+    first.addView(replacement)
+    assertThat(firstFrame.findEmbeddedView(tag)).isSameAs(replacement)
+    assertThat(secondFrame.findEmbeddedView(tag)).isNull()
   }
 
   @Test
